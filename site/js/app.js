@@ -16,10 +16,9 @@ import {
 } from "./db.js";
 import { downloadSessionExport, translateSubtitleDirect } from "./export.js";
 import {
-  initFuriganaEngine,
   tokenizeFuriganaAsync,
   tokenizeFuriganaSync,
-  toPlainReadingSync,
+  toPlainReadingAsync,
 } from "./furigana.js";
 import { SAMPLE_RATE, splitAudioAtPauses } from "./mel.js";
 
@@ -189,16 +188,79 @@ function concatFloat32(chunks) {
 // WebGPU Worker Lifecycle
 // ============================================================================
 
+async function detectGpuMainThread() {
+  if (!navigator.gpu) {
+    state.gpu = { supported: false, shaderF16: false, info: null };
+    renderEnvironmentBadges();
+    return state.gpu;
+  }
+  try {
+    const req = (async () => {
+      let adapter = await navigator.gpu
+        .requestAdapter({ powerPreference: "high-performance" })
+        .catch(() => null);
+      if (!adapter) {
+        adapter = await navigator.gpu.requestAdapter().catch(() => null);
+      }
+      return adapter;
+    })();
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 2000));
+    const adapter = await Promise.race([req, timeout]);
+    if (!adapter) {
+      state.gpu = { supported: false, shaderF16: false, info: null };
+    } else {
+      const info = adapter.info || {};
+      state.gpu = {
+        supported: true,
+        shaderF16: adapter.features.has("shader-f16"),
+        info: {
+          vendor: info.vendor || "",
+          architecture: info.architecture || "",
+          description: info.description || info.device || "WebGPU Adapter",
+        },
+      };
+    }
+  } catch {
+    state.gpu = { supported: false, shaderF16: false, info: null };
+  }
+  renderEnvironmentBadges();
+  return state.gpu;
+}
+
 function initWorker() {
   const workerUrl = new URL("./asr-worker.js", import.meta.url);
   const w = new Worker(workerUrl, { type: "module" });
   state.worker = w;
 
+  w.onerror = (err) => {
+    console.error("ASR Worker error:", err);
+    state.modelStatus = "error";
+    const msg = err?.message || "WebGPU Worker 初始化失败（请刷新页面或换用最新版 Chrome / Edge）";
+    updateLoadProgress({
+      label: "推理引擎启动失败",
+      percent: 0,
+      sub: msg,
+      isError: true,
+    });
+    $("#btn-quick-load-model").disabled = false;
+    $("#btn-quick-load-model").textContent = "重试加载模型";
+    $("#btn-load-selected-model").disabled = false;
+    $("#btn-load-selected-model").textContent = "加载所选模型";
+    renderEnvironmentBadges();
+    showToast(msg, true);
+  };
+
+  w.onmessageerror = (err) => {
+    console.error("ASR Worker message error:", err);
+  };
+
   w.onmessage = (event) => {
     const msg = event.data || {};
 
     if (msg.type === "probe_result") {
-      state.gpu = msg.gpu || { supported: false };
+      if (msg.gpu && (msg.gpu.supported || !state.gpu.supported)) {
+        state.gpu = msg.gpu;
+      }
       state.cacheStats = msg.cacheStats || { totalBytes: 0, fileCount: 0 };
       renderEnvironmentBadges();
       return;
@@ -208,18 +270,29 @@ function initWorker() {
       updateLoadProgress({
         label: msg.stage,
         percent: msg.percent ?? 0,
-        sub: "首次编译 WebGPU 计算图需要几秒钟…",
+        sub: msg.sub || "正在处理…",
       });
       return;
     }
 
     if (msg.type === "download_progress") {
       const speedMb = msg.speedBps > 0 ? ` · ${(msg.speedBps / (1024 * 1024)).toFixed(1)} MB/s` : "";
-      const sizeText = msg.total > 0 ? `${formatBytes(msg.loaded)} / ${formatBytes(msg.total)}` : formatBytes(msg.loaded);
+      const eta =
+        msg.speedBps > 0 && msg.total > msg.loaded
+          ? ` · 剩余约 ${Math.max(1, Math.round((msg.total - msg.loaded) / msg.speedBps))}s`
+          : "";
+      const sizeText =
+        msg.total > 0
+          ? `${formatBytes(msg.loaded)} / ${formatBytes(msg.total)}`
+          : msg.loaded > 0
+            ? formatBytes(msg.loaded)
+            : "连接中…";
       updateLoadProgress({
         label: msg.fromCache ? `从本地缓存读取：${msg.label}` : `正在下载：${msg.label}`,
         percent: msg.percent ?? 0,
-        sub: msg.fromCache ? `${msg.fileName} (${sizeText} · 本地命中)` : `${msg.fileName} (${sizeText}${speedMb})`,
+        sub: msg.fromCache
+          ? `${msg.fileName} (${sizeText} · 本地命中)`
+          : `${msg.fileName} (${sizeText}${speedMb}${eta})`,
       });
       return;
     }
@@ -236,6 +309,12 @@ function initWorker() {
         percent: 100,
         sub: "权重已缓存在浏览器本地，下次打开无需重新下载",
       });
+      setTimeout(() => {
+        if (state.modelStatus === "ready") {
+          $("#global-load-bar").classList.add("is-hidden");
+        }
+      }, 3500);
+
       $("#btn-quick-load-model").disabled = false;
       $("#btn-quick-load-model").textContent = "已就绪 · 点击开始上课";
       $("#btn-load-selected-model").disabled = false;
@@ -243,6 +322,19 @@ function initWorker() {
       $("#dock-status-text").textContent = "WebGPU 模型已就绪 · 点击左上角「开始上课字幕」";
       renderEnvironmentBadges();
       showToast(`Qwen3-ASR (${msg.variant}) 加载完成！`);
+      return;
+    }
+
+    if (msg.type === "load_cancelled") {
+      state.modelStatus = "idle";
+      $("#global-load-bar").classList.add("is-hidden");
+      $("#model-progress-wrap").classList.add("is-hidden");
+      $("#btn-quick-load-model").disabled = false;
+      $("#btn-quick-load-model").textContent = "加载模型到本机 GPU";
+      $("#btn-load-selected-model").disabled = false;
+      $("#btn-load-selected-model").textContent = "加载所选模型";
+      renderEnvironmentBadges();
+      showToast("已取消模型下载");
       return;
     }
 
@@ -272,6 +364,12 @@ function initWorker() {
         pending.reject(new Error(msg.message));
       } else {
         state.modelStatus = "error";
+        updateLoadProgress({
+          label: "模型加载失败",
+          percent: 0,
+          sub: msg.message || "请切换下载源为 HF-Mirror 后重试",
+          isError: true,
+        });
         $("#btn-quick-load-model").disabled = false;
         $("#btn-quick-load-model").textContent = "重新加载模型";
         $("#btn-load-selected-model").disabled = false;
@@ -285,12 +383,30 @@ function initWorker() {
   w.postMessage({ type: "probe" });
 }
 
-function updateLoadProgress({ label, percent, sub }) {
+function updateLoadProgress({ label, percent, sub, isError = false }) {
+  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+
+  // Always-visible global banner under topbar
+  const gBar = $("#global-load-bar");
+  gBar.classList.remove("is-hidden");
+  gBar.classList.toggle("is-error", isError);
+  $("#global-progress-label").textContent = label;
+  $("#global-progress-sub").textContent = sub || "";
+  $("#global-progress-pct").textContent = isError ? "失败" : `${pct}%`;
+  $("#global-progress-fill").style.width = `${pct}%`;
+  $("#btn-cancel-load").textContent = isError ? "关闭" : "取消";
+
+  // Sync inline card progress bar as well
   $("#model-progress-wrap").classList.remove("is-hidden");
   $("#progress-label").textContent = label;
-  $("#progress-pct").textContent = `${percent}%`;
-  $("#progress-fill").style.width = `${percent}%`;
+  $("#progress-pct").textContent = isError ? "失败" : `${pct}%`;
+  $("#progress-fill").style.width = `${pct}%`;
   $("#progress-sub").textContent = sub || "";
+
+  // Update topbar status pill with live percentage while loading
+  if (state.modelStatus === "loading") {
+    $("#model-status-label").textContent = `加载中 ${pct}%`;
+  }
 }
 
 function startLoadingModel(repoId = state.settings.modelId) {
@@ -308,8 +424,8 @@ function startLoadingModel(repoId = state.settings.modelId) {
   $("#btn-load-selected-model").textContent = "加载中…";
 
   updateLoadProgress({
-    label: "正在准备模型文件…",
-    percent: 2,
+    label: "正在连接下载源并准备模型文件…",
+    percent: 1,
     sub: `${repoId} (${state.settings.mirrorOrigin})`,
   });
 
@@ -1060,7 +1176,7 @@ async function openWordLookup(word) {
   $("#input-lookup").value = cleaned;
 
   const tokens = await tokenizeFuriganaAsync(cleaned);
-  const reading = toPlainReadingSync(cleaned);
+  const reading = await toPlainReadingAsync(cleaned);
   const box = $("#lookup-result");
   box.classList.remove("is-hidden");
   $("#lookup-word").innerHTML = renderJapaneseHtml(cleaned, tokens);
@@ -1643,6 +1759,14 @@ function bindEvents() {
     showToast("设置已保存");
   });
 
+  $("#btn-cancel-load").addEventListener("click", () => {
+    if (state.modelStatus === "loading") {
+      state.worker?.postMessage({ type: "cancel_load" });
+    } else {
+      $("#global-load-bar").classList.add("is-hidden");
+    }
+  });
+
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       $("#stage-overlay").classList.add("is-hidden");
@@ -1661,9 +1785,9 @@ async function bootstrap() {
   populateSelects();
   applyVisualSettings();
   bindEvents();
+  // Detect WebGPU immediately on the main thread so status resolves in <50ms
+  await detectGpuMainThread();
   initWorker();
-  // Warm Kuromoji Furigana dictionary quietly in the background
-  initFuriganaEngine();
   await refreshAudioDevices();
   await refreshArchiveList();
 }

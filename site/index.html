@@ -65,6 +65,25 @@
       </div>
     </div>
 
+    <!-- Global Always-Visible Model Download & Compile Progress Bar -->
+    <div class="global-load-bar is-hidden" id="global-load-bar" role="status" aria-live="polite">
+      <div class="global-load-inner">
+        <div class="global-load-top">
+          <div class="global-load-titles">
+            <span class="global-load-label" id="global-progress-label">准备下载模型…</span>
+            <span class="global-load-sub" id="global-progress-sub"></span>
+          </div>
+          <div class="global-load-right">
+            <strong class="global-load-pct" id="global-progress-pct">0%</strong>
+            <button type="button" class="btn-danger-ghost btn-sm" id="btn-cancel-load">取消</button>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="global-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+    </div>
+
     <!-- ============================================================
          VIEW 1: LIVE CLASSROOM SUBTITLES
     ============================================================ -->

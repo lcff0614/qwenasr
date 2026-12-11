@@ -112,18 +112,26 @@ function tensorToF32(t) {
   return t.type === "float16" ? f16ToF32(t.data) : t.data;
 }
 
+const ORT_CDNS = [
+  `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`,
+  `https://unpkg.com/onnxruntime-web@${ORT_VERSION}/dist/`,
+];
+
 async function detectGpu() {
   if (!navigator.gpu) {
     return { supported: false, shaderF16: false, info: null };
   }
-  let adapter = null;
-  for (let i = 0; i < 3 && !adapter; i++) {
-    adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
+  const req = (async () => {
+    let adapter = await navigator.gpu
+      .requestAdapter({ powerPreference: "high-performance" })
+      .catch(() => null);
     if (!adapter) {
       adapter = await navigator.gpu.requestAdapter().catch(() => null);
     }
-    if (!adapter) await new Promise((r) => setTimeout(r, 300));
-  }
+    return adapter;
+  })();
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 2000));
+  const adapter = await Promise.race([req, timeout]);
   if (!adapter) {
     return { supported: false, shaderF16: false, info: null };
   }
@@ -156,12 +164,21 @@ async function disposeSessions() {
 
 async function ensureOrtLoaded() {
   if (ort) return ort;
-  ort = await import(`${ORT_CDN_BASE}ort.webgpu.min.mjs`);
-  ort.env.wasm.wasmPaths = ORT_CDN_BASE;
-  ort.env.wasm.numThreads = self.crossOriginIsolated
-    ? Math.min(navigator.hardwareConcurrency || 4, 4)
-    : 1;
-  return ort;
+  let lastErr = null;
+  for (const base of ORT_CDNS) {
+    try {
+      const mod = await import(`${base}ort.webgpu.min.mjs`);
+      ort = mod.default || mod;
+      ort.env.wasm.wasmPaths = base;
+      ort.env.wasm.numThreads = self.crossOriginIsolated
+        ? Math.min(navigator.hardwareConcurrency || 4, 4)
+        : 1;
+      return ort;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(`加载 ONNX Runtime WebGPU 运行时失败（请检查网络能否访问 jsDelivr / unpkg CDN）: ${lastErr?.message || lastErr}`);
 }
 
 async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co", preferredVariant = "auto" }) {
@@ -171,17 +188,18 @@ async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co"
   loadAbort = new AbortController();
   const signal = loadAbort.signal;
 
+  post({ type: "load_stage", stage: "正在检查 WebGPU 设备…", sub: "检测 GPU 与 shader-f16 支持", percent: 1 });
   const gpu = await detectGpu();
   if (!gpu.supported) {
     throw new Error("当前浏览器未检测到 WebGPU。请使用桌面版 Chrome 113+ 或 Edge（Apple Silicon Mac 自动走 Metal 加速）。");
   }
 
-  post({ type: "load_stage", stage: "初始化 ONNX Runtime WebGPU 引擎…", percent: 2 });
+  post({ type: "load_stage", stage: "正在加载 ONNX Runtime WebGPU 运行时…", sub: `onnxruntime-web@${ORT_VERSION}`, percent: 3 });
   await ensureOrtLoaded();
   await disposeSessions();
 
   const baseUrl = `${mirrorOrigin.replace(/\/+$/, "")}/${repoId}/resolve/main`;
-  post({ type: "load_stage", stage: "获取模型配置与词表…", percent: 4 });
+  post({ type: "load_stage", stage: "正在获取模型清单 prompt_config.json…", sub: `${baseUrl}/prompt_config.json`, percent: 5 });
 
   promptConfig = await fetchModelJson({ baseUrl, repoId, fileName: "prompt_config.json", signal });
   if (!promptConfig || !promptConfig.variants) {
@@ -202,7 +220,6 @@ async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co"
   const embFile = promptConfig.embedding.file;
   const scalesFile = promptConfig.embedding.scales_file || null;
 
-  // Ordered download manifest with approximate relative weights for smooth overall progress
   const downloadSteps = [
     { fileName: melFile, label: "梅尔滤波器", weight: 1 },
     { fileName: "tokenizer.json", label: "Qwen3 词表", weight: 2 },
@@ -218,19 +235,21 @@ async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co"
   let completedWeight = 0;
   const buffers = {};
 
-  for (const step of downloadSteps) {
+  for (let i = 0; i < downloadSteps.length; i++) {
+    const step = downloadSteps[i];
+    const stepTag = `[${i + 1}/${downloadSteps.length}]`;
     const buf = await fetchModelFile({
       baseUrl,
       repoId,
       fileName: step.fileName,
       signal,
       onProgress: ({ loaded, total, fromCache, speedBps }) => {
-        const frac = total > 0 ? Math.min(1, loaded / total) : 0.5;
-        const pct = Math.min(92, Math.round(((completedWeight + step.weight * frac) / totalWeight) * 90) + 4);
+        const frac = total > 0 ? Math.min(1, loaded / total) : loaded > 0 ? 0.5 : 0.02;
+        const pct = Math.min(92, Math.round(((completedWeight + step.weight * frac) / totalWeight) * 87) + 5);
         post({
           type: "download_progress",
           fileName: step.fileName,
-          label: step.label,
+          label: `${stepTag} ${step.label}`,
           loaded,
           total,
           fromCache,
@@ -243,7 +262,7 @@ async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co"
     completedWeight += step.weight;
   }
 
-  post({ type: "load_stage", stage: "解析词表与梅尔滤波器…", percent: 93 });
+  post({ type: "load_stage", stage: "解析词表与梅尔滤波器…", sub: "准备构建 WebGPU 计算图", percent: 93 });
   const td = new TextDecoder("utf-8");
   filterbank = prepareMelFilterbank(JSON.parse(td.decode(buffers[melFile])));
   tokenizer = createBpeDecoder(JSON.parse(td.decode(buffers["tokenizer.json"])));
@@ -265,14 +284,14 @@ async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co"
   const sharedWeights = new Uint8Array(buffers[variant.weights]);
   const externalData = [{ path: variant.weights, data: sharedWeights }];
 
-  post({ type: "load_stage", stage: `编译 WebGPU 计算图 (${variantKey}) — Encoder…`, percent: 95 });
+  post({ type: "load_stage", stage: `编译 WebGPU 计算图 (${variantKey}) — 1/3 Encoder…`, sub: "首次编译着色器需数秒，请稍候", percent: 95 });
   encSess = await ort.InferenceSession.create(new Uint8Array(buffers[variant.encoder]), {
     executionProviders: ["webgpu"],
     graphOptimizationLevel: "all",
   });
   delete buffers[variant.encoder];
 
-  post({ type: "load_stage", stage: `编译 WebGPU 计算图 (${variantKey}) — Decoder Prefill…`, percent: 97 });
+  post({ type: "load_stage", stage: `编译 WebGPU 计算图 (${variantKey}) — 2/3 Decoder Prefill…`, sub: "上传量化权重到 GPU 显存", percent: 97 });
   initSess = await ort.InferenceSession.create(new Uint8Array(buffers[variant.decoder_init]), {
     executionProviders: ["webgpu"],
     graphOptimizationLevel: "all",
@@ -281,7 +300,7 @@ async function handleLoadModel({ repoId, mirrorOrigin = "https://huggingface.co"
   });
   delete buffers[variant.decoder_init];
 
-  post({ type: "load_stage", stage: `编译 WebGPU 计算图 (${variantKey}) — Decoder Step…`, percent: 99 });
+  post({ type: "load_stage", stage: `编译 WebGPU 计算图 (${variantKey}) — 3/3 Decoder Step…`, sub: "即将完成", percent: 99 });
   stepSess = await ort.InferenceSession.create(new Uint8Array(buffers[variant.decoder_step]), {
     executionProviders: ["webgpu"],
     graphOptimizationLevel: "all",
@@ -457,6 +476,12 @@ self.onmessage = async (event) => {
       await handleLoadModel(msg);
     } else if (msg.type === "transcribe") {
       await handleTranscribe(msg);
+    } else if (msg.type === "cancel_load") {
+      if (loadAbort) {
+        loadAbort.abort();
+        loadAbort = null;
+      }
+      post({ type: "load_cancelled" });
     } else if (msg.type === "clear_cache") {
       await disposeSessions();
       await clearModelCache();
@@ -464,7 +489,10 @@ self.onmessage = async (event) => {
       post({ type: "cache_cleared", cacheStats });
     }
   } catch (err) {
-    if (err?.name === "AbortError") return;
+    if (err?.name === "AbortError") {
+      post({ type: "load_cancelled" });
+      return;
+    }
     post({
       type: "error",
       jobId: msg.jobId || null,

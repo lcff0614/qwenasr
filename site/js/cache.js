@@ -114,7 +114,17 @@ export async function fetchModelFile({
   }
 
   const url = `${baseUrl.replace(/\/+$/, "")}/${fileName}`;
-  const resp = await fetch(url, { mode: "cors", signal });
+  if (onProgress) {
+    onProgress({ fileName, loaded: 0, total: 0, fromCache: false, speedBps: 0 });
+  }
+
+  let resp;
+  try {
+    resp = await fetch(url, { mode: "cors", signal });
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+    throw new Error(`无法连接 ${baseUrl} 下载 ${fileName}（如在国内请将下载源切换为 HF-Mirror 国内镜像）`);
+  }
   if (!resp.ok) {
     throw new Error(`下载 ${fileName} 失败 (HTTP ${resp.status})`);
   }
@@ -134,7 +144,7 @@ export async function fetchModelFile({
   const chunks = [];
   let loaded = 0;
   const startTime = performance.now();
-  let lastEmit = 0;
+  let lastEmit = -1;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -142,7 +152,7 @@ export async function fetchModelFile({
     chunks.push(value);
     loaded += value.byteLength;
     const now = performance.now();
-    if (onProgress && now - lastEmit >= 120) {
+    if (onProgress && (lastEmit < 0 || now - lastEmit >= 100)) {
       lastEmit = now;
       const elapsedSec = Math.max(0.05, (now - startTime) / 1000);
       onProgress({
@@ -186,38 +196,45 @@ export async function fetchModelJson({ baseUrl, repoId, fileName, signal }) {
 }
 
 /**
- * Inspect total cached weight size in bytes across OPFS and Cache API.
+ * Inspect total cached weight size in bytes across OPFS and Cache API (with safety timeout).
  */
 export async function getCacheStats() {
-  let totalBytes = 0;
-  let fileCount = 0;
+  const work = (async () => {
+    let totalBytes = 0;
+    let fileCount = 0;
 
-  const dir = await getOpfsRoot();
-  if (dir) {
-    try {
-      for await (const [, handle] of dir.entries()) {
-        if (handle.kind === "file") {
-          const f = await handle.getFile();
-          totalBytes += f.size;
-          fileCount++;
+    const dir = await getOpfsRoot();
+    if (dir && typeof dir.values === "function") {
+      try {
+        for await (const handle of dir.values()) {
+          if (handle.kind === "file") {
+            const f = await handle.getFile();
+            totalBytes += f.size;
+            fileCount++;
+          }
         }
+      } catch {
+        // Ignore OPFS iteration errors
       }
-    } catch {
-      // Ignore
     }
-  }
 
-  if (fileCount === 0 && typeof caches !== "undefined") {
-    try {
-      const cache = await caches.open(CACHE_API_NAME);
-      const keys = await cache.keys();
-      fileCount = keys.length;
-    } catch {
-      // Ignore
+    if (fileCount === 0 && typeof caches !== "undefined") {
+      try {
+        const cache = await caches.open(CACHE_API_NAME);
+        const keys = await cache.keys();
+        fileCount = keys.length;
+      } catch {
+        // Ignore
+      }
     }
-  }
 
-  return { totalBytes, fileCount };
+    return { totalBytes, fileCount };
+  })();
+
+  const timeout = new Promise((resolve) =>
+    setTimeout(() => resolve({ totalBytes: 0, fileCount: 0 }), 2000)
+  );
+  return Promise.race([work, timeout]);
 }
 
 /**

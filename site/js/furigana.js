@@ -1,27 +1,23 @@
 /**
- * Pure-browser Japanese Furigana engine using Kuromoji (loaded lazily from jsDelivr CDN).
- * Strips shared Hiragana prefix/suffix okurigana so only Kanji receives <rt> readings.
- * Example: 食べる -> 食(た) + べる, お帰り -> お + 帰(かえ) + り.
+ * Non-blocking Japanese Furigana client communicating with furigana-worker.js.
+ * Loads Kuromoji dictionary lazily inside a background Web Worker ONLY when needed,
+ * guaranteeing 0ms main-thread lag on initial page load.
  */
 
-const KUROMOJI_SCRIPT = "https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/build/kuromoji.js";
-const KUROMOJI_DICT = "https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/dict/";
 const KANJI_RE = /[\u4e00-\u9fff\u3400-\u4dbf々〆ヵヶ]/;
 
-let tokenizerPromise = null;
-let tokenizerReady = null;
-let loadStatus = "idle"; // idle | loading | ready | unavailable
+let worker = null;
+let workerFailed = false;
+let reqSeq = 0;
+const pending = new Map();
+const tokenCache = new Map();
 
 export function katakanaToHiragana(str) {
   if (!str) return "";
   let out = "";
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
-    if (code >= 0x30a1 && code <= 0x30f6) {
-      out += String.fromCharCode(code - 0x60);
-    } else {
-      out += str[i];
-    }
+    out += code >= 0x30a1 && code <= 0x30f6 ? String.fromCharCode(code - 0x60) : str[i];
   }
   return out;
 }
@@ -31,7 +27,6 @@ export function splitOkurigana(surface, reading) {
   if (!KANJI_RE.test(surface) || !reading || surface === reading) {
     return [{ surface, reading: reading || surface, is_kanji: false }];
   }
-
   let prefixLen = 0;
   const maxPrefix = Math.min(surface.length, reading.length);
   while (
@@ -41,7 +36,6 @@ export function splitOkurigana(surface, reading) {
   ) {
     prefixLen++;
   }
-
   let suffixLen = 0;
   const maxSuffix = Math.min(surface.length - prefixLen, reading.length - prefixLen);
   while (
@@ -51,107 +45,111 @@ export function splitOkurigana(surface, reading) {
   ) {
     suffixLen++;
   }
-
   const tokens = [];
   if (prefixLen > 0) {
     const pref = surface.slice(0, prefixLen);
     tokens.push({ surface: pref, reading: pref, is_kanji: false });
   }
-
   const coreS = surface.slice(prefixLen, suffixLen > 0 ? surface.length - suffixLen : undefined);
   const coreR = reading.slice(prefixLen, suffixLen > 0 ? reading.length - suffixLen : undefined);
   if (coreS) {
     const isK = KANJI_RE.test(coreS) && Boolean(coreR) && coreS !== coreR;
     tokens.push({ surface: coreS, reading: isK ? coreR : coreS, is_kanji: isK });
   }
-
   if (suffixLen > 0) {
     const suff = surface.slice(surface.length - suffixLen);
     tokens.push({ surface: suff, reading: suff, is_kanji: false });
   }
-
   return tokens;
 }
 
-function loadScriptOnce(src) {
-  return new Promise((resolve, reject) => {
-    if (window.kuromoji) {
-      resolve(window.kuromoji);
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = src;
-    s.async = true;
-    s.onload = () => (window.kuromoji ? resolve(window.kuromoji) : reject(new Error("kuromoji load failed")));
-    s.onerror = () => reject(new Error("kuromoji CDN unavailable"));
-    document.head.appendChild(s);
-  });
+function getWorker() {
+  if (worker || workerFailed || typeof Worker === "undefined") return worker;
+  try {
+    const url = new URL("./furigana-worker.js", import.meta.url);
+    worker = new Worker(url); // classic worker for importScripts()
+    worker.onmessage = (ev) => {
+      const { id, tokens, reading } = ev.data || {};
+      const entry = pending.get(id);
+      if (entry) {
+        pending.delete(id);
+        tokenCache.set(entry.text, { tokens, reading });
+        if (tokenCache.size > 500) {
+          const firstKey = tokenCache.keys().next().value;
+          tokenCache.delete(firstKey);
+        }
+        entry.resolve({ tokens, reading });
+      }
+    };
+    worker.onerror = () => {
+      workerFailed = true;
+      for (const [, entry] of pending) {
+        entry.resolve({
+          tokens: [{ surface: entry.text, reading: entry.text, is_kanji: false }],
+          reading: entry.text,
+        });
+      }
+      pending.clear();
+    };
+  } catch {
+    workerFailed = true;
+  }
+  return worker;
 }
 
 /**
- * Lazily initialize Kuromoji Japanese dictionary in the background (cached by browser).
+ * Synchronous fast fallback (returns cached tokens if available, else plain text).
  */
-export function initFuriganaEngine() {
-  if (tokenizerPromise) return tokenizerPromise;
-  loadStatus = "loading";
-  tokenizerPromise = loadScriptOnce(KUROMOJI_SCRIPT)
-    .then(
-      (kuromoji) =>
-        new Promise((resolve, reject) => {
-          kuromoji.builder({ dicPath: KUROMOJI_DICT }).build((err, tokenizer) => {
-            if (err) {
-              loadStatus = "unavailable";
-              reject(err);
-              return;
-            }
-            tokenizerReady = tokenizer;
-            loadStatus = "ready";
-            resolve(tokenizer);
-          });
-        })
-    )
-    .catch((err) => {
-      loadStatus = "unavailable";
-      console.warn("Furigana dictionary unavailable, falling back to plain Japanese:", err);
-      return null;
-    });
-  return tokenizerPromise;
-}
-
-export function getFuriganaStatus() {
-  return loadStatus;
-}
-
 export function tokenizeFuriganaSync(text) {
   const cleaned = String(text || "").trim();
   if (!cleaned) return [];
-  if (!tokenizerReady) {
-    return [{ surface: cleaned, reading: cleaned, is_kanji: false }];
-  }
-
-  const raw = tokenizerReady.tokenize(cleaned);
-  const out = [];
-  for (const item of raw) {
-    const surface = item.surface_form || "";
-    if (!surface) continue;
-    if (KANJI_RE.test(surface) && item.reading && item.reading !== "*") {
-      const hira = katakanaToHiragana(item.reading);
-      out.push(...splitOkurigana(surface, hira));
-    } else {
-      out.push({ surface, reading: surface, is_kanji: false });
-    }
-  }
-  return out;
+  const cached = tokenCache.get(cleaned);
+  if (cached) return cached.tokens;
+  return [{ surface: cleaned, reading: cleaned, is_kanji: false }];
 }
 
-export async function tokenizeFuriganaAsync(text) {
-  if (!tokenizerReady && loadStatus !== "unavailable") {
-    await initFuriganaEngine();
+/**
+ * Non-blocking async Furigana annotation executed inside furigana-worker.js.
+ */
+export function tokenizeFuriganaAsync(text) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return Promise.resolve([]);
+  const cached = tokenCache.get(cleaned);
+  if (cached) return Promise.resolve(cached.tokens);
+
+  if (!KANJI_RE.test(cleaned)) {
+    const plain = [{ surface: cleaned, reading: cleaned, is_kanji: false }];
+    tokenCache.set(cleaned, { tokens: plain, reading: cleaned });
+    return Promise.resolve(plain);
   }
-  return tokenizeFuriganaSync(text);
+
+  const w = getWorker();
+  if (!w) {
+    return Promise.resolve([{ surface: cleaned, reading: cleaned, is_kanji: false }]);
+  }
+
+  return new Promise((resolve) => {
+    const id = ++reqSeq;
+    const timer = setTimeout(() => {
+      if (pending.has(id)) {
+        pending.delete(id);
+        resolve([{ surface: cleaned, reading: cleaned, is_kanji: false }]);
+      }
+    }, 15000);
+    pending.set(id, {
+      text: cleaned,
+      resolve: (res) => {
+        clearTimeout(timer);
+        resolve(res.tokens);
+      },
+    });
+    w.postMessage({ id, text: cleaned });
+  });
 }
 
-export function toPlainReadingSync(text) {
-  const tokens = tokenizeFuriganaSync(text);
+export async function toPlainReadingAsync(text) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return "";
+  const tokens = await tokenizeFuriganaAsync(cleaned);
   return tokens.map((t) => (t.is_kanji ? t.reading : t.surface)).join("");
 }
