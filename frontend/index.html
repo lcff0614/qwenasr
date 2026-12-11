@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KotoSub · ことば字幕 — Qwen3-ASR 日语课堂实时字幕</title>
+  <meta name="description" content="专为 Apple Silicon MacBook 打造的本地日语课堂实时字幕与录播转写工具，基于 Qwen3-ASR-1.7B 与 mlx-qwen3-asr，支持假名标注、课堂词表与双语笔记导出。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;600;700&family=Shippori+Mincho:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <div class="brand" aria-label="KotoSub">
+          <span class="brand-seal" aria-hidden="true">言</span>
+          <div class="brand-text">
+            <h1 class="brand-title">KotoSub</h1>
+            <span class="brand-sub">ことば字幕 · Qwen3-ASR</span>
+          </div>
+        </div>
+
+        <nav class="mode-nav" aria-label="主功能切换">
+          <button type="button" class="mode-tab is-active" data-view="live" id="tab-live">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+            <span>实时上课</span>
+          </button>
+          <button type="button" class="mode-tab" data-view="file" id="tab-file">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M10 13l-2 2 2 2"/><path d="M14 17l2-2-2-2"/></svg>
+            <span>录播转写</span>
+          </button>
+          <button type="button" class="mode-tab" data-view="archive" id="tab-archive">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>课堂记录</span>
+            <span class="badge-count" id="archive-count">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button type="button" class="model-status-btn" id="btn-model-status" title="点击管理 Qwen3-ASR 模型">
+          <span class="status-dot" id="model-status-dot"></span>
+          <span class="model-status-label" id="model-status-label">检查引擎中...</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-theme" title="切换浅色和纸 / 深色暗房模式" aria-label="切换主题">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-settings" title="模型与字幕设置" aria-label="打开设置">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Runtime Info Banner (shown only when in Demo mode or MLX missing) -->
+    <div class="runtime-banner is-hidden" id="runtime-banner" role="status">
+      <div class="runtime-banner-inner">
+        <span class="banner-tag" id="banner-tag">演示模式</span>
+        <span class="banner-text" id="banner-text">当前环境未检测到 mlx-qwen3-asr，已启用日语课堂模拟演示模式；部署到 M3 MacBook 后将自动启用 Qwen3-ASR-1.7B Metal GPU 加速。</span>
+        <button type="button" class="banner-link" id="btn-banner-settings">查看 Mac 配置</button>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         VIEW 1: LIVE CLASSROOM SUBTITLES
+    ============================================================ -->
+    <main class="workspace is-active" id="view-live" aria-label="实时上课字幕工作区">
+      <div class="live-layout" id="live-layout">
+        <!-- Main Subtitle Column -->
+        <section class="subtitle-stage">
+          <!-- Live Control Bar -->
+          <div class="control-bar">
+            <div class="control-group control-capture">
+              <button type="button" class="btn-primary btn-record" id="btn-toggle-live">
+                <span class="record-indicator" aria-hidden="true"></span>
+                <span id="btn-live-label">开始上课字幕</span>
+              </button>
+
+              <div class="source-picker">
+                <select id="select-audio-source" aria-label="音频输入源">
+                  <option value="mic">麦克风 / BlackHole</option>
+                  <option value="tab">浏览器标签页音频（网课）</option>
+                  <option value="demo">日语课堂演示流</option>
+                </select>
+                <select id="select-mic-device" aria-label="选择麦克风设备" title="选择 Mac 麦克风或 BlackHole 2ch 虚拟声卡">
+                  <option value="">默认麦克风</option>
+                </select>
+              </div>
+
+              <div class="audio-meter" aria-label="音频电平" title="实时输入音量">
+                <div class="meter-bars" id="meter-bars">
+                  <span></span><span></span><span></span><span></span><span></span><span></span>
+                </div>
+                <span class="live-timer" id="live-timer">00:00</span>
+              </div>
+            </div>
+
+            <div class="control-group control-tools">
+              <select id="select-live-lang" class="compact-select" aria-label="识别语言" title="选择识别语言">
+                <option value="Japanese">日本語</option>
+                <option value="auto">自动(日中)</option>
+                <option value="Chinese">中文</option>
+                <option value="English">EN</option>
+              </select>
+
+              <button type="button" class="chip-toggle is-active" id="toggle-furigana" title="显示/隐藏汉字假名标注 (快捷键 F)">
+                <span>ふりがな</span>
+              </button>
+
+              <button type="button" class="chip-toggle" id="toggle-translation" title="开启/关闭实时中文翻译（需在设置配置本地 Ollama 或 API）">
+                <span>中訳</span>
+              </button>
+
+              <div class="font-size-control" title="调整字幕字号">
+                <button type="button" class="mini-btn" id="btn-font-dec" aria-label="减小字号">A-</button>
+                <button type="button" class="mini-btn" id="btn-font-inc" aria-label="增大字号">A+</button>
+              </div>
+
+              <button type="button" class="chip-toggle" id="btn-stage-mode" title="进入大字提词 / 全屏字幕模式">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+                <span>大字模式</span>
+              </button>
+
+              <div class="export-dropdown">
+                <button type="button" class="chip-toggle" id="btn-live-export" title="导出当前课堂笔记或字幕">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                  <span>导出</span>
+                </button>
+                <div class="dropdown-menu is-hidden" id="live-export-menu">
+                  <button type="button" data-fmt="md">Markdown 课堂笔记 (.md)</button>
+                  <button type="button" data-fmt="srt">SRT 字幕文件 (.srt)</button>
+                  <button type="button" data-fmt="vtt">WebVTT 字幕 (.vtt)</button>
+                  <button type="button" data-fmt="txt">纯文本记录 (.txt)</button>
+                </div>
+              </div>
+
+              <button type="button" class="icon-btn-sm is-active" id="btn-toggle-drawer" title="展开/收起学习侧栏" aria-label="切换学习侧栏">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Session Title Strip -->
+          <div class="session-header-bar">
+            <div class="session-title-wrap">
+              <input type="text" id="live-session-title" class="session-title-input" value="日语课堂实时字幕" aria-label="当前课堂标题" placeholder="输入本节课标题，例如：第5课 敬语表达" />
+              <span class="session-meta" id="live-session-meta">新建课堂 · 自动保存</span>
+            </div>
+            <div class="session-header-actions">
+              <button type="button" class="text-btn" id="btn-new-live-session" title="保存当前记录并开始新一节课">+ 新建课堂</button>
+              <button type="button" class="text-btn" id="btn-scroll-bottom" title="滚动到最新字幕">跳到最新 ↓</button>
+            </div>
+          </div>
+
+          <!-- Scrolling Transcript Stream -->
+          <div class="transcript-scroll" id="live-transcript-scroll" role="log" aria-live="polite">
+            <div class="empty-state" id="live-empty-state">
+              <div class="empty-kanji" aria-hidden="true">聴</div>
+              <h2>准备就绪，随时开始日语上课字幕</h2>
+              <p>使用 <strong>Qwen3-ASR-1.7B</strong> 在你的 M3 MacBook 上完全本地运行，实时生成带假名标注的课堂字幕。</p>
+              <div class="empty-tips">
+                <div class="tip-card">
+                  <span class="tip-num">01</span>
+                  <div>
+                    <strong>线下教室</strong>
+                    <p>选择「麦克风」，直接收音老师的讲解。</p>
+                  </div>
+                </div>
+                <div class="tip-card">
+                  <span class="tip-num">02</span>
+                  <div>
+                    <strong>线上网课 (Zoom / B站 / YouTube)</strong>
+                    <p>选择「浏览器标签页音频」，或在 Mac 安装 BlackHole 2ch 后从麦克风列表中选取。</p>
+                  </div>
+                </div>
+                <div class="tip-card">
+                  <span class="tip-num">03</span>
+                  <div>
+                    <strong>提高专有名词准确率</strong>
+                    <p>在右侧「课堂词表」填入今天的生词或老师姓名，实时偏置 Qwen3-ASR 识别。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="segment-list" id="live-segment-list"></div>
+          </div>
+
+          <!-- Live Active Caption Dock -->
+          <div class="live-dock" id="live-dock">
+            <div class="live-dock-header">
+              <div class="live-dock-status">
+                <span class="dock-pulse" id="dock-pulse"></span>
+                <span id="dock-status-text">等待开始收音</span>
+              </div>
+              <div class="live-dock-metrics">
+                <span class="metric-pill" id="dock-latency">-- ms</span>
+                <button type="button" class="mini-action-btn is-hidden" id="btn-force-commit" title="立即将当前实时句提交为正式字幕">手动断句 ↵</button>
+              </div>
+            </div>
+            <div class="live-dock-text" id="live-dock-text">
+              <span class="dock-placeholder">点击左上角「开始上课字幕」后，老师正在说的话会在此处实时浮现…</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Study Drawer -->
+        <aside class="study-drawer" id="study-drawer" aria-label="日语课堂学习辅助栏">
+          <div class="drawer-tabs" role="tablist">
+            <button type="button" class="drawer-tab is-active" data-drawer="hotwords" role="tab">课堂词表</button>
+            <button type="button" class="drawer-tab" data-drawer="bookmarks" role="tab">
+              重点 <span class="tab-badge" id="bookmark-count">0</span>
+            </button>
+            <button type="button" class="drawer-tab" data-drawer="lookup" role="tab">查词读音</button>
+          </div>
+
+          <!-- Drawer Panel 1: Hotwords / Context -->
+          <div class="drawer-panel is-active" id="drawer-hotwords">
+            <div class="panel-desc">
+              输入本节课专有名词、语法术语或人名（空格分隔），将直接传入 <code>Qwen3-ASR</code> 的 <code>context</code> 参数提升识别准确率，上课中途修改立即生效。
+            </div>
+            <textarea id="input-hotwords" class="hotwords-textarea" rows="5" placeholder="例如：田中先生 敬語 謙譲語 尊敬語 経済学 宿題 テスト"></textarea>
+            <div class="hotwords-actions">
+              <button type="button" class="btn-secondary btn-sm" id="btn-apply-hotwords">应用到识别引擎</button>
+              <button type="button" class="text-btn" id="btn-clear-hotwords">清空</button>
+            </div>
+            <div class="preset-section">
+              <span class="preset-label">常用日语课堂词包（点击追加）</span>
+              <div class="preset-chips" id="hotword-preset-chips"></div>
+            </div>
+          </div>
+
+          <!-- Drawer Panel 2: Bookmarks & Notes -->
+          <div class="drawer-panel" id="drawer-bookmarks">
+            <div class="bookmarks-list" id="bookmarks-list">
+              <p class="panel-empty">点击任意字幕卡片右上角的 ★ 收藏重点句子，或添加课堂笔记，复习时可一键导出 Markdown。</p>
+            </div>
+          </div>
+
+          <!-- Drawer Panel 3: Quick Japanese Lookup -->
+          <div class="drawer-panel" id="drawer-lookup">
+            <div class="panel-desc">点击字幕中的任意词汇，或在下方输入/粘贴日语片段查看假名读音与词典释义。</div>
+            <div class="lookup-input-row">
+              <input type="text" id="input-lookup" placeholder="输入日语汉字或单词，如：謙譲語" />
+              <button type="button" class="btn-secondary btn-sm" id="btn-run-lookup">查读音</button>
+            </div>
+            <div class="lookup-result is-hidden" id="lookup-result">
+              <div class="lookup-word" id="lookup-word"></div>
+              <div class="lookup-reading" id="lookup-reading"></div>
+              <div class="lookup-links" id="lookup-links"></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ============================================================
+         VIEW 2: RECORDED LECTURE FILE TRANSCRIPTION
+    ============================================================ -->
+    <main class="workspace" id="view-file" aria-label="录播音视频转字幕">
+      <div class="file-workspace">
+        <section class="file-upload-card">
+          <div class="section-head">
+            <h2>录播课程 / 录音转日语字幕</h2>
+            <p>支持 MP3、M4A、WAV、MP4、MOV、WebM 等格式，使用本地 <strong>Qwen3-ASR-1.7B</strong> 精准转写，并可选 <strong>Qwen3-ForcedAligner-0.6B</strong> 生成精确时间轴。</p>
+          </div>
+
+          <div class="dropzone" id="file-dropzone" tabindex="0" role="button" aria-label="拖拽或选择音视频文件">
+            <input type="file" id="file-input" accept="audio/*,video/*,.mp3,.m4a,.wav,.flac,.mp4,.mov,.webm,.ogg" hidden />
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            </div>
+            <p class="dropzone-title" id="dropzone-title">拖拽课堂录音 / 录屏到这里，或点击选择文件</p>
+            <span class="dropzone-hint" id="dropzone-hint">纯本地处理，音频不上传至任何第三方服务器</span>
+          </div>
+
+          <div class="file-options-grid">
+            <label class="field">
+              <span>课程标题（可选）</span>
+              <input type="text" id="file-title" placeholder="留空则使用文件名" />
+            </label>
+            <label class="field">
+              <span>识别模型</span>
+              <select id="file-model"></select>
+            </label>
+            <label class="field">
+              <span>识别语言</span>
+              <select id="file-language">
+                <option value="Japanese">日本語（锁定日语）</option>
+                <option value="auto">自动检测（日中混合）</option>
+                <option value="Chinese">中文</option>
+                <option value="English">English</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>课堂词表（空格分隔）</span>
+              <input type="text" id="file-context" placeholder="例如：経済学 敬語 宿題" />
+            </label>
+          </div>
+
+          <div class="file-checkboxes">
+            <label class="checkbox-label">
+              <input type="checkbox" id="file-timestamps" checked />
+              <span>生成精确句级时间轴（启用 MLX ForcedAligner，支持点击字幕跳转播放 & 导出 SRT）</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="file-translate" />
+              <span>转写完成后自动翻译为中文（需先在设置中配置翻译服务）</span>
+            </label>
+          </div>
+
+          <div class="file-actions">
+            <button type="button" class="btn-primary" id="btn-start-file-transcribe" disabled>开始本地转写</button>
+            <span class="file-progress-text" id="file-progress-text"></span>
+          </div>
+        </section>
+
+        <!-- File Result Viewer -->
+        <section class="file-result-panel is-hidden" id="file-result-panel">
+          <div class="result-toolbar">
+            <div>
+              <h3 id="file-result-title">转写结果</h3>
+              <span class="session-meta" id="file-result-meta"></span>
+            </div>
+            <div class="result-export-btns">
+              <button type="button" class="btn-secondary btn-sm" data-file-export="md">导出 Markdown</button>
+              <button type="button" class="btn-secondary btn-sm" data-file-export="srt">导出 SRT</button>
+              <button type="button" class="btn-secondary btn-sm" data-file-export="vtt">导出 VTT</button>
+              <button type="button" class="btn-secondary btn-sm" data-file-export="txt">导出 TXT</button>
+            </div>
+          </div>
+
+          <div class="audio-player-bar is-hidden" id="file-audio-bar">
+            <audio id="file-audio-player" controls></audio>
+          </div>
+
+          <div class="segment-list" id="file-segment-list"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ============================================================
+         VIEW 3: ARCHIVE / PAST CLASSES
+    ============================================================ -->
+    <main class="workspace" id="view-archive" aria-label="历史课堂记录">
+      <div class="archive-layout">
+        <aside class="archive-sidebar">
+          <div class="archive-search-wrap">
+            <input type="search" id="archive-search" placeholder="搜索课堂标题、日语原文或笔记…" />
+          </div>
+          <div class="archive-list" id="archive-list"></div>
+        </aside>
+
+        <section class="archive-detail" id="archive-detail">
+          <div class="archive-empty" id="archive-empty">
+            <div class="empty-kanji" aria-hidden="true">録</div>
+            <p>从左侧选择一节课堂记录查看完整字幕、假名注音与重点笔记。</p>
+          </div>
+
+          <div class="archive-viewer is-hidden" id="archive-viewer">
+            <div class="archive-viewer-head">
+              <div>
+                <input type="text" id="archive-detail-title" class="session-title-input" aria-label="编辑课堂标题" />
+                <div class="session-meta" id="archive-detail-meta"></div>
+              </div>
+              <div class="archive-viewer-actions">
+                <button type="button" class="btn-secondary btn-sm" id="btn-archive-continue">继续上课</button>
+                <button type="button" class="btn-secondary btn-sm" data-archive-export="md">导出 MD</button>
+                <button type="button" class="btn-secondary btn-sm" data-archive-export="srt">导出 SRT</button>
+                <button type="button" class="btn-danger-ghost btn-sm" id="btn-archive-delete">删除</button>
+              </div>
+            </div>
+
+            <div class="audio-player-bar is-hidden" id="archive-audio-bar">
+              <audio id="archive-audio-player" controls></audio>
+            </div>
+
+            <div class="segment-list archive-segments" id="archive-segment-list"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============================================================
+       CINEMA / STAGE SUBTITLE OVERLAY (大字提词模式)
+  ============================================================ -->
+  <div class="stage-overlay is-hidden" id="stage-overlay" role="dialog" aria-modal="true" aria-label="大字字幕模式">
+    <div class="stage-topbar">
+      <div class="stage-status">
+        <span class="dock-pulse" id="stage-pulse"></span>
+        <span id="stage-status-label">大字字幕模式</span>
+      </div>
+      <div class="stage-controls">
+        <button type="button" class="stage-btn" id="stage-furigana-btn">ふりがな</button>
+        <button type="button" class="stage-btn" id="stage-font-dec">A-</button>
+        <button type="button" class="stage-btn" id="stage-font-inc">A+</button>
+        <button type="button" class="stage-btn" id="stage-close-btn">退出 (Esc)</button>
+      </div>
+    </div>
+    <div class="stage-body">
+      <div class="stage-history" id="stage-history"></div>
+      <div class="stage-current" id="stage-current">等待语音输入…</div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       SETTINGS & MODEL MANAGER MODAL
+  ============================================================ -->
+  <div class="modal-backdrop is-hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <div>
+          <h2 id="settings-modal-title">引擎、模型与字幕设置</h2>
+          <p class="modal-sub">专为 Apple Silicon (M1 / M2 / M3 / M4) + mlx-qwen3-asr 优化</p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-settings" aria-label="关闭设置">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Section 1: Model Selection -->
+        <section class="settings-section">
+          <h3>Qwen3-ASR 模型选择</h3>
+          <div class="model-grid" id="settings-model-grid"></div>
+          <div class="model-load-row">
+            <span class="model-load-note" id="settings-model-note">首次加载会自动从 Hugging Face 下载权重并缓存到本地。</span>
+            <button type="button" class="btn-primary btn-sm" id="btn-load-selected-model">加载所选模型</button>
+          </div>
+        </section>
+
+        <!-- Section 2: Streaming & VAD -->
+        <section class="settings-section">
+          <h3>实时断句与灵敏度</h3>
+          <div class="settings-grid">
+            <label class="range-field">
+              <div class="range-head">
+                <span>实时刷新间隔 (chunk_size_sec)</span>
+                <strong id="val-chunk-size">1.4s</strong>
+              </div>
+              <input type="range" id="set-chunk-size" min="0.8" max="3.0" step="0.2" value="1.4" />
+              <small>越小出字越快，越大上下文越稳（M3 推荐 1.2s ~ 1.6s）</small>
+            </label>
+
+            <label class="range-field">
+              <div class="range-head">
+                <span>停顿自动成句时长 (silence_commit_sec)</span>
+                <strong id="val-silence-commit">1.1s</strong>
+              </div>
+              <input type="range" id="set-silence-commit" min="0.5" max="2.5" step="0.1" value="1.1" />
+              <small>老师停顿超过此时长，自动精校并提交为独立字幕卡</small>
+            </label>
+
+            <label class="range-field">
+              <div class="range-head">
+                <span>静音过滤门限 (VAD)</span>
+                <strong id="val-vad-threshold">0.008</strong>
+              </div>
+              <input type="range" id="set-vad-threshold" min="0.002" max="0.040" step="0.002" value="0.008" />
+              <small>环境较吵时适当调高，减少静音幻觉</small>
+            </label>
+
+            <label class="range-field">
+              <div class="range-head">
+                <span>单句最长时长</span>
+                <strong id="val-max-utterance">20s</strong>
+              </div>
+              <input type="range" id="set-max-utterance" min="10" max="30" step="2" value="20" />
+              <small>连续长段讲授时自动分段，保持数小时上课延迟恒定</small>
+            </label>
+          </div>
+        </section>
+
+        <!-- Section 3: Optional Translation -->
+        <section class="settings-section">
+          <div class="section-row">
+            <h3>可选双语中文翻译（OpenAI 兼容接口）</h3>
+            <label class="switch-inline">
+              <input type="checkbox" id="set-translation-enabled" />
+              <span>启用自动翻译</span>
+            </label>
+          </div>
+          <div class="preset-chips" style="margin-bottom: 10px;">
+            <button type="button" class="preset-chip" data-trans-preset="ollama">本地 Ollama (离线)</button>
+            <button type="button" class="preset-chip" data-trans-preset="lmstudio">本地 LM Studio</button>
+            <button type="button" class="preset-chip" data-trans-preset="mlxlm">本地 mlx_lm.server</button>
+            <button type="button" class="preset-chip" data-trans-preset="deepseek">DeepSeek API</button>
+          </div>
+          <div class="settings-grid">
+            <label class="field">
+              <span>API Base URL</span>
+              <input type="text" id="set-trans-url" placeholder="http://localhost:11434/v1" />
+            </label>
+            <label class="field">
+              <span>模型名称</span>
+              <input type="text" id="set-trans-model" placeholder="qwen2.5:7b" />
+            </label>
+            <label class="field">
+              <span>API Key（本地模型可留空）</span>
+              <input type="password" id="set-trans-key" placeholder="留空或填写 sk-..." />
+            </label>
+            <label class="field">
+              <span>目标语言</span>
+              <input type="text" id="set-trans-target" value="简体中文" />
+            </label>
+          </div>
+          <div class="model-load-row" style="margin-top: 10px;">
+            <span class="model-load-note" id="trans-test-status">支持完全离线的本地翻译模型，不影响实时字幕速度。</span>
+            <button type="button" class="btn-secondary btn-sm" id="btn-test-translation">测试翻译连接</button>
+          </div>
+        </section>
+
+        <!-- Section 4: macOS Setup Tip -->
+        <section class="settings-section mac-tip-box">
+          <h3>M3 MacBook 网课收音小贴士</h3>
+          <ul>
+            <li><strong>网页版网课（YouTube / B站 / 网页 Zoom）</strong>：直接使用「浏览器标签页音频」，在 Chrome 弹窗中勾选「同时共享标签页音频」即可。</li>
+            <li><strong>桌面客户端（Zoom / Teams / 腾讯会议）</strong>：安装免费的 <code>brew install blackhole-2ch</code>，在 macOS「音频 MIDI 设置」创建多输出设备（扬声器 + BlackHole 2ch），然后在本站麦克风列表中选择 <strong>BlackHole 2ch</strong> 即可边听课边出字幕。</li>
+          </ul>
+          <label class="checkbox-label" style="margin-top: 10px;">
+            <input type="checkbox" id="set-demo-mode" />
+            <span>启用模拟演示模式（无需下载权重，测试字幕界面与假名标注）</span>
+          </label>
+        </section>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="btn-cancel-settings">取消</button>
+        <button type="button" class="btn-primary" id="btn-save-settings">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

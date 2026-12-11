@@ -1,0 +1,14 @@
+# Apple Silicon (M1/M2/M3/M4) native MLX Qwen3-ASR engine + Japanese aligner extras
+mlx-qwen3-asr[aligner]>=0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
+
+# Web server & real-time WebSocket streaming
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+websockets>=13.0
+python-multipart>=0.0.12
+pydantic>=2.7.0
+numpy>=1.26.0
+httpx>=0.27.0
+
+# Japanese Kanji -> Hiragana Furigana annotation
+pykakasi>=2.3.0
